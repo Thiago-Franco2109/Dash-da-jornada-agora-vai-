@@ -670,7 +670,13 @@ function App() {
   );
 
   /** Campos filtráveis desta tela (CD não tem campanha nem pré-lançamento). */
-  const camposFiltro = useMemo(() => camposFiltraveisJornada({ isCD }), [isCD]);
+  // As campanhas vigentes entram no catálogo pra dar o filtro campanha a
+  // campanha da coluna Promoções. Antes de chegarem o catálogo é o mesmo.
+  const nomesCampanhas = useMemo(() => promoData.campanhas.map(c => c.nome), [promoData.campanhas]);
+  const camposFiltro = useMemo(
+    () => camposFiltraveisJornada({ isCD, campanhas: nomesCampanhas }),
+    [isCD, nomesCampanhas],
+  );
 
   /**
    * A carteira da sessão entra como condição visível, não como filtro oculto.

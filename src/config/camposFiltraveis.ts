@@ -85,7 +85,98 @@ function campoContagemPromo(
     };
 }
 
-export function camposFiltraveisJornada(opts: { isCD: boolean }): CampoFiltravel[] {
+/** Campanhas que a trilha da coluna Promoções mostra, na ordem do painel. */
+const ESTADOS_CAMPANHA = ['aprovado', 'pendente', 'rascunho', 'caiu', 'sem item'] as const;
+
+/** Nome do campo quantificador. É ele que vira o chip — "Quantas no ar: todas"
+ *  tem que se ler sozinho, longe da coluna que abriu o menu. E não pode
+ *  repetir o rótulo dos campos de contagem que já existem acima. */
+const ROTULO_QUANTOS: Record<string, string> = {
+    aprovado: 'Quantas no ar',
+    pendente: 'Quantas esperando o parceiro',
+    rascunho: 'Quantas em rascunho',
+    caiu: 'Quantas saíram do ar',
+    'sem item': 'Quantas sem item',
+};
+
+const ROTULO_ESTADO: Record<string, string> = {
+    aprovado: 'No ar',
+    pendente: 'Esperando o parceiro',
+    rascunho: 'Rascunho no CMS',
+    caiu: 'Saiu do ar',
+    'sem item': 'Sem item (não ofertada ainda)',
+    nao_ofertada: 'Marcada como não ofertada',
+};
+
+/** Id estável a partir do nome da campanha (que vem do CMS e tem acento/espaço). */
+function slugCampanha(nome: string): string {
+    return nome.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+}
+
+/**
+ * "Nenhuma / alguma / todas" sobre a trilha de campanhas do parceiro.
+ *
+ * Existe porque a pergunta que o CS faz é de QUANTIDADE, não de presença: com
+ * uma lista de estados, "sem item" casa com quem já tem 4 de 5 no ar só porque
+ * sobrou uma. O denominador é a própria trilha (`detalhe`) — as campanhas
+ * marcadas como não ofertadas ficam de fora dela, então "todas no ar" fecha pra
+ * quem fez tudo que a praça oferta.
+ */
+function campoQuantificadorPromo(estado: string): CampoFiltravel {
+    return {
+        id: `promo_q_${slugCampanha(estado)}`,
+        rotulo: ROTULO_QUANTOS[estado],
+        grupo: GRUPO.promocoes,
+        tipo: 'selecao',
+        operadores: OPERADORES_POR_TIPO.selecao,
+        ajuda: 'Quantas campanhas do parceiro estão neste estado.',
+        disponivel: ctx => ctx.promoPronto,
+        indisponivelMsg: 'Carregando o status de promoções…',
+        valor: row => {
+            const r = row.promo_resumo;
+            if (!r) return undefined;
+            // Sem localidade a trilha não existe: "nenhuma" aqui seria invenção.
+            if (!r.cidadeConhecida) return undefined;
+            const total = r.detalhe.length;
+            if (total === 0) return null;
+            const n = r.detalhe.filter(d => d.status === estado).length;
+            return n === 0 ? 'nenhuma' : n === total ? 'todas' : 'alguma';
+        },
+        opcoes: [
+            { valor: 'nenhuma', rotulo: 'nenhuma' },
+            { valor: 'alguma', rotulo: 'alguma (mas não todas)' },
+            { valor: 'todas', rotulo: 'todas' },
+        ],
+        valorPadrao: { tipo: 'texto', texto: 'todas' },
+    };
+}
+
+/** Uma campanha específica, estado a estado. Só faz sentido dentro da cidade
+ *  que roda essa campanha — por isso quem está em outra praça responde
+ *  "não se aplica" (null), e não um estado qualquer. */
+function campoCampanhaPromo(nome: string): CampoFiltravel {
+    return {
+        id: `promo_campanha_${slugCampanha(nome)}`,
+        rotulo: `Na campanha ${nome}`,
+        grupo: GRUPO.promocoes,
+        tipo: 'selecao',
+        operadores: OPERADORES_POR_TIPO.selecao,
+        ajuda: 'Parceiro de cidade que não roda esta campanha fica de fora.',
+        disponivel: ctx => ctx.promoPronto,
+        indisponivelMsg: 'Carregando o status de promoções…',
+        valor: row => {
+            const r = row.promo_resumo;
+            if (!r) return undefined;
+            if (!r.cidadeConhecida) return undefined;
+            if (r.naoOfertadas.includes(nome)) return 'nao_ofertada';
+            return r.detalhe.find(d => d.campanha === nome)?.status ?? null;
+        },
+        opcoes: [...ESTADOS_CAMPANHA, 'nao_ofertada'].map(e => ({ valor: e, rotulo: ROTULO_ESTADO[e] })),
+        valorPadrao: { tipo: 'texto', texto: 'sem item' },
+    };
+}
+
+export function camposFiltraveisJornada(opts: { isCD: boolean; campanhas?: string[] }): CampoFiltravel[] {
     const campos: CampoFiltravel[] = [];
 
     // ── Carteira ──────────────────────────────────────────────────────────
@@ -229,6 +320,11 @@ export function camposFiltraveisJornada(opts: { isCD: boolean }): CampoFiltravel
             valor: row => (row.promo_resumo ? row.promo_resumo.pendenteDiasMax : undefined),
             valorPadrao: { tipo: 'numero', numero: 7 },
         });
+
+        // Quantificador da trilha: é o que a coluna Promoções mostra.
+        for (const estado of ESTADOS_CAMPANHA) campos.push(campoQuantificadorPromo(estado));
+        // E a mesma trilha destrinchada, uma campanha por vez.
+        for (const nome of opts.campanhas ?? []) campos.push(campoCampanhaPromo(nome));
 
         // ── Campanhas (status de trabalho do CS) ──────────────────────────
         for (const c of CAMPAIGN_TYPES) {

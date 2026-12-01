@@ -46,6 +46,33 @@ const SEMENTES: Semente[] = [
     ['Santos Dumont', 'Pizza Point', 7, 8, 8, 1, 0, 1],
 ];
 
+/** Campanhas vigentes de mentira — a trilha da coluna Promoções sai daqui. */
+const CAMPANHAS = ['Super Promos', 'Combo da Semana', 'Frete Grátis'];
+const ESTADOS = ['aprovado', 'pendente', 'rascunho', 'caiu', 'sem item'] as const;
+
+/** Dá a cada parceiro uma trilha diferente, pra dar pra ver nenhuma/alguma/todas. */
+function trilha(i: number) {
+    const detalhe = CAMPANHAS.map((campanha, k) => ({
+        campanha,
+        status: ESTADOS[(i + k * 2) % ESTADOS.length],
+        itens: { rascunho: 0, pendente: 0, aprovado: 0, morto: 0 },
+    }));
+    const conta = (e: string) => detalhe.filter(d => d.status === e).length;
+    return {
+        detalhe,
+        cidadeConhecida: true,
+        campanhasCidade: CAMPANHAS.length,
+        naoOfertadas: [],
+        noAr: conta('aprovado'),
+        semItem: conta('sem item'),
+        caiu: conta('caiu'),
+        pendente: conta('pendente'),
+        aprovado: conta('aprovado'),
+        rascunho: conta('rascunho'),
+        pendenteDiasMax: null,
+    };
+}
+
 const LINHAS = SEMENTES.map(([cidade, nome, dias, ped, meta, prio, rel, aval], i) => ({
     estab_id: String(10000 + i),
     estabelecimento: nome,
@@ -67,6 +94,8 @@ const LINHAS = SEMENTES.map(([cidade, nome, dias, ped, meta, prio, rel, aval], i
     pedidos_por_dia: dias > 0 ? ped / dias : 0,
     tendencia_pedidos: 'estavel',
     risco_churn: prio,
+    localidade_id: '1',
+    promo_resumo: trilha(i),
 } as unknown as EnrichedPerformanceRow));
 
 const CTX: ContextoAvaliacao = {
@@ -84,7 +113,7 @@ function App() {
     const [filtro, setFiltro] = useState<FiltroComposto>(grupoVazio());
     const [sortConfig, setSortConfig] = useState<SortConfig>({ key: 'priority_stars', direction: 'desc' });
 
-    const campos = useMemo(() => camposFiltraveisJornada({ isCD: false }), []);
+    const campos = useMemo(() => camposFiltraveisJornada({ isCD: false, campanhas: CAMPANHAS }), []);
     const resultado = useMemo(
         () => aplicarFiltroComposto(LINHAS, filtro, campos, CTX),
         [filtro, campos],

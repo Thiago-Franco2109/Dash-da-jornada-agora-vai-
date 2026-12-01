@@ -18,7 +18,7 @@ import PromoColuna from './promo/PromoColuna';
 import { urgenciaOnboarding } from '../utils/preLancamento';
 import { formatarDataBR, motivoPausaChip, motivoPausaLabel } from '../config/pausaOnboarding';
 
-import { ThColuna, type ColunaFiltroApi } from './ColunaFiltro';
+import { ThColuna, type ColunaFiltroApi, type SecaoColuna } from './ColunaFiltro';
 
 export type CampaignStatusChangeHandler = (
     partnerId: string,
@@ -639,6 +639,24 @@ export default function PerformanceTable({ data, sortConfig, requestSort, onRowC
     };
     const dirDe = (key: string) => (sortConfig?.key === key ? sortConfig.direction : null);
 
+    /**
+     * A coluna Promoções mostra a TRILHA de campanhas, não um status só — então
+     * o funil dela também não pode ser um campo só. Em cima, quantas campanhas
+     * estão em cada estado (nenhuma / alguma / todas); embaixo, a mesma trilha
+     * campanha por campanha.
+     */
+    const secoesPromo: SecaoColuna[] = [
+        {
+            titulo: 'Quantas campanhas',
+            campoIds: (colunaFiltro?.campos ?? []).filter(c => c.id.startsWith('promo_q_')).map(c => c.id),
+        },
+        {
+            titulo: 'Campanha a campanha',
+            campoIds: (colunaFiltro?.campos ?? []).filter(c => c.id.startsWith('promo_campanha_')).map(c => c.id),
+            vazio: 'As campanhas vigentes ainda não chegaram.',
+        },
+    ];
+
     const renderSortIcon = (key: string) => {
         if (!sortConfig || sortConfig.key !== key) return null;
         return (
@@ -759,7 +777,8 @@ export default function PerformanceTable({ data, sortConfig, requestSort, onRowC
                                             <ThColuna
                                                 key={campaign.id}
                                                 {...propsTh}
-                                                campoId={`campanha_${campaign.id}`}
+                                                campoId={campaign.id === 'super_promos' ? undefined : `campanha_${campaign.id}`}
+                                                secoes={campaign.id === 'super_promos' ? secoesPromo : undefined}
                                                 className="px-2 min-w-[88px] text-[10px]"
                                                 title={campaign.label}
                                             >
