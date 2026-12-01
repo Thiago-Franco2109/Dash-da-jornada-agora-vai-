@@ -121,7 +121,7 @@ function App() {
    * NUNCA escreve neles — senão mexer num chip aqui mudaria o painel inteiro.
    */
   const [filtroJornada, setFiltroJornada] = useState<FiltroComposto>(grupoVazio);
-  const [sortConfig, setSortConfig] = useState<SortConfig>({ key: 'indice_desempenho', direction: 'asc' });
+  const [sortConfig, setSortConfig] = useState<SortConfig>({ key: 'priority_stars', direction: 'desc' });
   const [selectedRow, setSelectedRow] = useState<EnrichedPerformanceRow | null>(null);
   const [partnerSearchOpen, setPartnerSearchOpen] = useState(false);
   /** Anotação rápida do diário (Ctrl/Cmd+J), disponível de qualquer tela. */
@@ -481,7 +481,7 @@ function App() {
     setAgeGroupFilter('all');
     setFiltroJornada(grupoVazio());
     setSelectedRow(null);
-    setSortConfig({ key: 'indice_desempenho', direction: 'asc' });
+    setSortConfig({ key: 'priority_stars', direction: 'desc' });
     if (isCD && (currentView === 'carteira' || currentView === 'carteira_grupo' || currentView === 'acoes_promocionais' || currentView === 'pedido_mensal' || currentView === 'crm' || currentView === 'crm_jornada' || currentView === 'todos_parceiros' || currentView === 'indicador')) {
       setCurrentView('dashboard');
     }
@@ -1504,6 +1504,15 @@ function App() {
                       onStatusChange={handleStatusChange}
                       onRelevanceChange={handleRelevanceChange}
                       vazio={vazioDaTabela}
+                      // Funil no cabeçalho: mesma caixa de filtro da barra de
+                      // cima, não um segundo estado paralelo.
+                      colunaFiltro={{
+                        filtro: filtroJornada,
+                        setFiltro: setFiltroJornada,
+                        campos: camposFiltro,
+                        pool: poolBuscado,
+                        ctx: ctxFiltro,
+                      }}
                     />
                   </div>
                 )}

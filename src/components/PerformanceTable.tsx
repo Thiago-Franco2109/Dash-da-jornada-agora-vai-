@@ -18,6 +18,8 @@ import PromoColuna from './promo/PromoColuna';
 import { urgenciaOnboarding } from '../utils/preLancamento';
 import { formatarDataBR, motivoPausaChip, motivoPausaLabel } from '../config/pausaOnboarding';
 
+import { ThColuna, type ColunaFiltroApi } from './ColunaFiltro';
+
 export type CampaignStatusChangeHandler = (
     partnerId: string,
     campaignId: CampaignTypeId,
@@ -176,6 +178,9 @@ interface PerformanceTableProps {
     fillHeight?: boolean;
     /** Estado vazio: o construtor de filtros manda o texto que aponta o culpado. */
     vazio?: { titulo: string; descricao: string; acoes?: { rotulo: string; onClick: () => void }[] };
+    /** Liga o funil nos cabeçalhos. Escreve no MESMO filtro da barra de cima —
+     *  sem isto a coluna só ordena. */
+    colunaFiltro?: ColunaFiltroApi;
 }
 
 type ActiveDropdown = { rowIndex: number; field: CampaignTypeId } | null;
@@ -470,7 +475,7 @@ function RelevanceCell({
 // ──────────────────────────────────────────────────────────────
 // PerformanceTable principal
 // ──────────────────────────────────────────────────────────────
-export default function PerformanceTable({ data, sortConfig, requestSort, onRowClick, onCampaignStatusChange, onStatusChange, onRelevanceChange, variant = 'journey', pedidosMesHeader, fillHeight = true, vazio }: PerformanceTableProps) {
+export default function PerformanceTable({ data, sortConfig, requestSort, onRowClick, onCampaignStatusChange, onStatusChange, onRelevanceChange, variant = 'journey', pedidosMesHeader, fillHeight = true, vazio, colunaFiltro }: PerformanceTableProps) {
     const isDesempenho = variant === 'desempenho';
     // 'okr' é o 'indicador' com duas colunas de trabalho na frente: a lista da
     // OKR precisa do mesmo contexto de carteira (relevância, evolução,
@@ -479,6 +484,8 @@ export default function PerformanceTable({ data, sortConfig, requestSort, onRowC
     const isIndicador = variant === 'indicador' || isOkr;
     const pedidosColLabel = pedidosMesHeader || data.find(r => r.pedidos_mes_label)?.pedidos_mes_label || 'Pedidos/mês';
     const [activeDropdown, setActiveDropdown] = useState<ActiveDropdown>(null);
+    /** Qual funil de coluna está aberto (campoId). */
+    const [colunaAberta, setColunaAberta] = useState<string | null>(null);
     // Ordem global das campanhas vigentes: é ela que faz o mesmo slot da trilha
     // significar a mesma campanha em todas as linhas. O hook tem cache de módulo
     // (e dedupe de request), então chamar aqui não gera fetch novo.
@@ -623,6 +630,15 @@ export default function PerformanceTable({ data, sortConfig, requestSort, onRowC
         );
     };
 
+    /** Props que todo cabeçalho repete. `api` só existe onde o funil está ligado. */
+    const propsTh = {
+        api: colunaFiltro,
+        aberta: colunaAberta,
+        setAberta: setColunaAberta,
+        requestSort,
+    };
+    const dirDe = (key: string) => (sortConfig?.key === key ? sortConfig.direction : null);
+
     const renderSortIcon = (key: string) => {
         if (!sortConfig || sortConfig.key !== key) return null;
         return (
@@ -635,7 +651,7 @@ export default function PerformanceTable({ data, sortConfig, requestSort, onRowC
     return (
         <div className={`${fillHeight ? 'flex flex-1 flex-col min-h-0' : ''} px-6 pb-6 pt-2`}>
             <div className={`${fillHeight ? 'flex-1 min-h-0 overflow-auto' : 'overflow-x-auto'} rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm`}>
-                <table className={`performance-table min-w-full divide-y divide-slate-200 dark:divide-slate-700 ${isIndicador ? 'performance-table--compact' : ''}`}>
+                <table className={`performance-table min-w-full divide-y divide-slate-200 dark:divide-slate-700 ${isIndicador || variant === 'journey' ? 'performance-table--compact' : ''}`}>
                     <thead className="bg-slate-50 dark:bg-slate-800">
                             <tr>
                                 {isDesempenho ? (
@@ -644,22 +660,22 @@ export default function PerformanceTable({ data, sortConfig, requestSort, onRowC
                                     </th>
                                 ) : (
                                     <>
-                                        <th scope="col" className="py-3.5 pl-4 pr-3 text-left text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors" onClick={() => requestSort('cidade')}>
-                                            Cidade {renderSortIcon('cidade')}
-                                        </th>
-                                        <th scope="col" className="px-3 py-3.5 text-left text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors" onClick={() => requestSort('estabelecimento')}>
-                                            Estabelecimento {renderSortIcon('estabelecimento')}
-                                        </th>
+                                        <ThColuna {...propsTh} campoId="cidade" sortKey="cidade" sortAtivo={dirDe('cidade')} align="left" className="pl-4 pr-3">
+                                            Cidade
+                                        </ThColuna>
+                                        <ThColuna {...propsTh} sortKey="estabelecimento" sortAtivo={dirDe('estabelecimento')} align="left">
+                                            Estabelecimento
+                                        </ThColuna>
                                     </>
                                 )}
                                 {!isDesempenho && (
-                                    <th scope="col" className="px-3 py-3.5 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors" onClick={() => requestSort('commercial_relevance')}>
-                                        Relevância {renderSortIcon('commercial_relevance')}
-                                    </th>
+                                    <ThColuna {...propsTh} campoId="commercial_relevance" sortKey="commercial_relevance" sortAtivo={dirDe('commercial_relevance')}>
+                                        Relevância
+                                    </ThColuna>
                                 )}
-                                <th scope="col" className="px-3 py-3.5 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors" onClick={() => requestSort('status')}>
-                                    Status {renderSortIcon('status')}
-                                </th>
+                                <ThColuna {...propsTh} campoId="status_parceiro" sortKey="status" sortAtivo={dirDe('status')}>
+                                    Status
+                                </ThColuna>
                                 {isOkr && (
                                     <>
                                         <th scope="col" className="px-3 py-3.5 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors" onClick={() => requestSort('okr_pedidos28d')}>
@@ -730,37 +746,32 @@ export default function PerformanceTable({ data, sortConfig, requestSort, onRowC
                                     </>
                                 ) : (
                                     <>
-                                        <th scope="col" className="px-3 py-3.5 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors" onClick={() => requestSort('dias_desde_lancamento')}>
-                                            Dias Ativo {renderSortIcon('dias_desde_lancamento')}
-                                        </th>
-                                        <th scope="col" className="px-3 py-3.5 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors" onClick={() => requestSort('total_pedidos')}>
-                                            Pedidos {renderSortIcon('total_pedidos')}
-                                        </th>
-                                        <th scope="col" className="px-3 py-3.5 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors" onClick={() => requestSort('indice_desempenho')}>
-                                            Índice {renderSortIcon('indice_desempenho')}
-                                        </th>
-                                        <th scope="col" className="px-3 py-3.5 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors" onClick={() => requestSort('city_weight')}>
-                                            Peso (Cid.) {renderSortIcon('city_weight')}
-                                        </th>
-                                        <th scope="col" className="px-3 py-3.5 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors" onClick={() => requestSort('priority_stars')}>
-                                            Prioridade {renderSortIcon('priority_stars')}
-                                        </th>
+                                        <ThColuna {...propsTh} campoId="dias_desde_lancamento" sortKey="dias_desde_lancamento" sortAtivo={dirDe('dias_desde_lancamento')}>
+                                            Dias Ativo
+                                        </ThColuna>
+                                        <ThColuna {...propsTh} campoId="total_pedidos" sortKey="total_pedidos" sortAtivo={dirDe('total_pedidos')}>
+                                            Pedidos
+                                        </ThColuna>
+                                        <ThColuna {...propsTh} campoId="priority_stars" sortKey="priority_stars" sortAtivo={dirDe('priority_stars')}>
+                                            Prioridade
+                                        </ThColuna>
                                         {displayCampaigns.map(campaign => (
-                                            <th
+                                            <ThColuna
                                                 key={campaign.id}
-                                                scope="col"
-                                                className="px-2 py-3.5 text-center text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider min-w-[88px]"
+                                                {...propsTh}
+                                                campoId={`campanha_${campaign.id}`}
+                                                className="px-2 min-w-[88px] text-[10px]"
                                                 title={campaign.label}
                                             >
-                                                <div className="flex flex-col items-center gap-0.5">
+                                                <span className="flex flex-col items-center gap-0.5">
                                                     <CampaignIcons icons={campaign.icons} iconClassName="text-[14px]" />
                                                     <span>{campaignLabel(campaign)}</span>
-                                                </div>
-                                            </th>
+                                                </span>
+                                            </ThColuna>
                                         ))}
-                                        <th scope="col" className="px-3 py-3.5 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors" onClick={() => requestSort('total_avaliacoes')}>
-                                            Avaliação {renderSortIcon('total_avaliacoes')}
-                                        </th>
+                                        <ThColuna {...propsTh} campoId="total_avaliacoes" sortKey="total_avaliacoes" sortAtivo={dirDe('total_avaliacoes')}>
+                                            Avaliação
+                                        </ThColuna>
                                         <th scope="col" className="px-3 py-3.5 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                                             Jornada
                                         </th>
@@ -816,12 +827,21 @@ export default function PerformanceTable({ data, sortConfig, requestSort, onRowC
                                             </td>
                                         ) : (
                                             <>
-                                                <td className="whitespace-nowrap py-4 pl-4 pr-3 text-base font-semibold text-slate-700 dark:text-slate-300 sm:pl-6 transition-colors relative">
+                                                {/* Truncar não é estética: "Bom Jesus do Itabapoana - RJ /
+                                                    Bom Jesus do Norte - ES" sozinha estica a tabela inteira
+                                                    e empurra as colunas de trabalho pra fora da tela. */}
+                                                <td className="py-4 pl-4 pr-3 text-base font-semibold text-slate-700 dark:text-slate-300 sm:pl-6 transition-colors relative">
                                                     {row.pre_lancamento && <div className="absolute left-0 top-0 bottom-0 w-1 bg-sky-400"></div>}
                                                     {!row.pre_lancamento && isTopPriority && <div className="absolute left-0 top-0 bottom-0 w-1 bg-red-500"></div>}
-                                                    {row.cidade || (
-                                                        <span className="text-sm italic font-normal text-slate-300 dark:text-slate-600">sem cidade</span>
-                                                    )}
+                                                    {/* max-width em <td> o navegador ignora; só o bloco de dentro
+                                                        segura. Sem isso "Bom Jesus do Itabapoana - RJ / Bom Jesus
+                                                        do Norte - ES" estica a tabela e empurra as colunas de
+                                                        trabalho pra fora da tela. */}
+                                                    <div className="max-w-[180px] truncate" title={row.cidade || undefined}>
+                                                        {row.cidade || (
+                                                            <span className="text-sm italic font-normal text-slate-300 dark:text-slate-600">sem cidade</span>
+                                                        )}
+                                                    </div>
                                                 </td>
                                                 <td className={`whitespace-nowrap px-3 py-4 text-sm font-medium text-slate-900 dark:text-slate-200 transition-colors group-hover:text-primary`}>
                                                     <div className="flex items-center gap-3">
@@ -1019,12 +1039,6 @@ export default function PerformanceTable({ data, sortConfig, requestSort, onRowC
                                                     <span className="text-slate-500 text-sm">{row.pedidos_esperados}</span>
                                                 </>
                                             )}
-                                        </td>
-                                        <td className="whitespace-nowrap px-3 py-4 text-sm text-center font-medium text-slate-700 dark:text-slate-300">
-                                            {row.pre_lancamento ? <Traco /> : row.indice_desempenho.toFixed(2)}
-                                        </td>
-                                        <td className="whitespace-nowrap px-3 py-4 text-sm text-center text-slate-500 dark:text-slate-400">
-                                            {row.pre_lancamento?.origem === 'trello' ? <Traco /> : row.city_weight}
                                         </td>
                                         <td className="whitespace-nowrap px-3 py-4 text-sm text-center">
                                             {/* 1 estrela significa "Excelente" no filtro — renderizar
