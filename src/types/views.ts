@@ -20,5 +20,6 @@ export type AppView =
     | 'settings'
     | 'about'
     | 'managers'
+    | 'calculo_promocoes'
     | 'profile'
     | 'reports';

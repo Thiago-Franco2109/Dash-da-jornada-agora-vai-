@@ -3,16 +3,21 @@ import { useMemo, useState } from 'react';
 /**
  * "Quanto vou receber nessa promoção?" — a pergunta que mais chega do parceiro.
  *
- * Conta travada com o Thiago:
- *     repasse = (preço pago pelo cliente + subsídio Bigou) − comissão
- * e a comissão incide sobre o total faturado no pedido, ou seja sobre
- * preço pago + subsídio — não só sobre o que o cliente pagou.
+ * Conta travada com o Thiago e conferida contra o §7.3/§7.4 do guia do BD:
+ *     base    = preço pago pelo cliente + subsídio Bigou
+ *     repasse = base − comissão − taxa de pagamento online
+ * As duas taxas incidem sobre a MESMA base. Desde 01/04/2024 o
+ * `reembolso_promocao` (o subsídio) entra na base da comissão e na da taxa de
+ * pagamento online, então somar o subsídio antes de descontar não é escolha
+ * nossa: é o que a fatura do parceiro faz.
  *
- * A comissão vem solta (padrão 12%) porque é a taxa efetiva do contrato
- * (`comissao_delivery`), que varia por parceiro e não está no row da carteira.
+ * Os dois percentuais vêm soltos porque variam por contrato e não estão no row
+ * da carteira: a comissão é a taxa efetiva (`comissao_delivery`, padrão 12%) e
+ * a taxa de pagamento online é `pedido.taxa_pgt_online` (4% é a mais comum).
  */
 
 const COMISSAO_PADRAO = 12;
+const TAXA_ONLINE_PADRAO = 4;
 
 const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -33,6 +38,7 @@ export default function PromoRepasseCalculator({ partnerName }: Props) {
     const [precoPago, setPrecoPago] = useState('');
     const [subsidio, setSubsidio] = useState('');
     const [comissaoPct, setComissaoPct] = useState(String(COMISSAO_PADRAO));
+    const [taxaOnlinePct, setTaxaOnlinePct] = useState(String(TAXA_ONLINE_PADRAO));
     const [copiado, setCopiado] = useState(false);
 
     const conta = useMemo(() => {
@@ -40,17 +46,20 @@ export default function PromoRepasseCalculator({ partnerName }: Props) {
         const sub = parseValor(subsidio);
         const cheio = parseValor(precoCheio);
         const pct = parseValor(comissaoPct);
+        const pctOnline = parseValor(taxaOnlinePct);
         const base = pago + sub;
         const comissao = (base * pct) / 100;
-        const repasse = base - comissao;
-        // Sem promo o cliente pagaria o preço cheio, sem subsídio nenhum.
-        const repasseSemPromo = cheio > 0 ? cheio - (cheio * pct) / 100 : null;
+        const taxaOnline = (base * pctOnline) / 100;
+        const repasse = base - comissao - taxaOnline;
+        // Sem promo o cliente pagaria o preço cheio, sem subsídio nenhum — mas
+        // as duas taxas continuam incidindo, agora só sobre o preço cheio.
+        const repasseSemPromo = cheio > 0 ? cheio - (cheio * (pct + pctOnline)) / 100 : null;
         return {
-            pago, sub, cheio, pct, base, comissao, repasse, repasseSemPromo,
+            pago, sub, cheio, pct, pctOnline, base, comissao, taxaOnline, repasse, repasseSemPromo,
             diferenca: repasseSemPromo != null ? repasse - repasseSemPromo : null,
             preenchido: base > 0,
         };
-    }, [precoCheio, precoPago, subsidio, comissaoPct]);
+    }, [precoCheio, precoPago, subsidio, comissaoPct, taxaOnlinePct]);
 
     const textoWhats = useMemo(() => {
         const linhas = [
@@ -59,6 +68,7 @@ export default function PromoRepasseCalculator({ partnerName }: Props) {
             `• Subsídio Bigou: ${brl.format(conta.sub)}`,
             `• Base do pedido: ${brl.format(conta.base)}`,
             `• Comissão (${conta.pct}%): -${brl.format(conta.comissao)}`,
+            `• Taxa de pagamento online (${conta.pctOnline}%): -${brl.format(conta.taxaOnline)}`,
             `*Você recebe: ${brl.format(conta.repasse)}*`,
         ];
         if (conta.repasseSemPromo != null) {
@@ -82,6 +92,7 @@ export default function PromoRepasseCalculator({ partnerName }: Props) {
         setPrecoPago('');
         setSubsidio('');
         setComissaoPct(String(COMISSAO_PADRAO));
+        setTaxaOnlinePct(String(TAXA_ONLINE_PADRAO));
     }
 
     return (
@@ -93,7 +104,7 @@ export default function PromoRepasseCalculator({ partnerName }: Props) {
                         Quanto o parceiro recebe
                     </p>
                     <p className="text-xs text-slate-400 mt-1">
-                        Preço pago pelo cliente + subsídio Bigou − comissão sobre o total.
+                        Preço final + subsídio Bigou − comissão e taxa de pagamento online sobre esse total.
                     </p>
                 </div>
                 <button
@@ -105,10 +116,11 @@ export default function PromoRepasseCalculator({ partnerName }: Props) {
                 </button>
             </div>
 
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                <Campo label="Cliente paga" hint="preço promocional" value={precoPago} onChange={setPrecoPago} autoFocus />
-                <Campo label="Subsídio Bigou" hint="quanto a Bigou cobre" value={subsidio} onChange={setSubsidio} />
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                <Campo label="Preço final" hint="o que o cliente paga" value={precoPago} onChange={setPrecoPago} autoFocus />
+                <Campo label="Subsídio Bigou" hint="valor reembolsado" value={subsidio} onChange={setSubsidio} />
                 <Campo label="Comissão %" hint="taxa do contrato" value={comissaoPct} onChange={setComissaoPct} sufixo="%" />
+                <Campo label="Pagamento online %" hint="taxa do contrato" value={taxaOnlinePct} onChange={setTaxaOnlinePct} sufixo="%" />
                 <Campo label="Preço cheio" hint="opcional, pra comparar" value={precoCheio} onChange={setPrecoCheio} />
             </div>
 
@@ -125,6 +137,7 @@ export default function PromoRepasseCalculator({ partnerName }: Props) {
                     <dl className="text-xs text-slate-600 dark:text-slate-300 space-y-0.5 tabular-nums">
                         <Linha termo="Base do pedido" valor={brl.format(conta.base)} />
                         <Linha termo={`Comissão (${conta.pct || 0}%)`} valor={`− ${brl.format(conta.comissao)}`} />
+                        <Linha termo={`Pagamento online (${conta.pctOnline || 0}%)`} valor={`− ${brl.format(conta.taxaOnline)}`} />
                         {conta.repasseSemPromo != null && (
                             <Linha
                                 termo="Sem promoção entraria"

@@ -49,6 +49,7 @@ export default function NavigationSidebar({ currentView, onNavigate }: Navigatio
             { id: 'reports' as AppView, icon: 'assessment', label: 'Relatórios' },
             ...(!isCD ? [{ id: 'carteira_grupo' as AppView, icon: 'workspaces', label: 'Cidades' }] : []),
             { id: 'managers' as AppView, icon: 'badge', label: 'Gestores' },
+            { id: 'calculo_promocoes' as AppView, icon: 'calculate', label: 'Cálculo de promoções' },
         ] },
         { label: 'Sistema', items: [
             { id: 'settings', icon: 'settings', label: 'Configurações' },

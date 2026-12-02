@@ -11,6 +11,7 @@ import SettingsView from './components/SettingsView';
 import ReportsView from './components/ReportsView';
 import AboutView from './components/AboutView';
 import ManagersView from './components/ManagersView';
+import CalculoPromocoesView from './components/CalculoPromocoesView';
 import ProfileView from './components/ProfileView';
 import CDDesempenhoView from './components/CDDesempenhoView';
 import AllPartnersView from './components/AllPartnersView';
@@ -1071,6 +1072,10 @@ function App() {
               salvarCidade={salvarCidadeCs}
               salvarParceiro={salvarParceiroCs}
             />
+          </div>
+        ) : currentView === 'calculo_promocoes' ? (
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <CalculoPromocoesView />
           </div>
         ) : currentView === 'profile' ? (
           <ProfileView />
