@@ -345,13 +345,13 @@ function App() {
   // (ver utils/pausaOverlay.ts). Sem isto, quem está parado segue sendo cobrado.
   const { pausaMap } = usePausaOnboarding();
   // Estado real de campanhas (banco), aplicado por cima do status de trabalho do CS.
-  const { campanhasMap } = useCampanhas();
+  const { campanhasMap, refetch: recarregarCampanhas } = useCampanhas();
   // Parceiros ativos do banco — suplementam a carteira (novos sem pedido aparecem).
-  const { parceiros: parceirosAtivos } = useParceirosAtivos();
+  const { parceiros: parceirosAtivos, refetch: recarregarParceirosAtivos } = useParceirosAtivos();
   // Decisões de trabalho do CS (Supabase) — única fonte de override de campanha.
   const { overridesMap: campanhaOverrides, setOverride: setCampanhaOverride } = useStatusOverridesMap();
   // Status dos itens promocionais por parceiro/campanha (banco).
-  const { promoData, pronto: promoPronto, dadoAte: promoDadoAte } = usePromoStatus();
+  const { promoData, pronto: promoPronto, dadoAte: promoDadoAte, refetch: recarregarPromoStatus } = usePromoStatus();
   // Só "Não roda na cidade" tira a campanha do denominador. "Não ofertado" NÃO
   // entra aqui de propósito: ele quer dizer "ainda não mandei no WhatsApp do
   // parceiro", que é trabalho pendente — tirá-lo da conta esconderia serviço.
@@ -1412,7 +1412,20 @@ function App() {
 
                     <div className="flex flex-col items-end shrink-0">
                       <button
-                        onClick={() => { refreshData(); refreshAccessData(); }}
+                        onClick={() => {
+                          refreshData();
+                          refreshAccessData();
+                          // As fontes do banco também. Elas guardam o resultado
+                          // num cache de módulo e, sem isto, buscavam UMA vez por
+                          // carregamento da página: o parceiro que entrou na base
+                          // depois que a aba abriu aparecia na lista (essa parte
+                          // o refreshData atualiza) mas sem cidade — e sem cidade
+                          // a coluna Promoções não sabe que campanhas existem pra
+                          // ele e vira um traço sem menu (ver PromoColuna).
+                          recarregarParceirosAtivos();
+                          recarregarPromoStatus();
+                          recarregarCampanhas();
+                        }}
                         disabled={loadingSync || loadingAccess}
                         className="flex items-center gap-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-medium px-4 py-2 rounded-lg transition-colors focus:ring-2 focus:ring-primary/20 disabled:opacity-50 disabled:cursor-not-allowed"
                       >
