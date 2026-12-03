@@ -3,7 +3,8 @@ import { checkOrigin } from './_shared/auth';
 import { trelloFetch } from './_shared/trello';
 
 /**
- * Edita campos do card — `due`, `dueComplete` e a capa, via PUT /1/cards/{id}.
+ * Edita campos do card — `due`, `dueComplete`, a capa, a LISTA e o arquivamento,
+ * via PUT /1/cards/{id}.
  *
  * Os três juntos existem por causa do fecho da captação: o Trello promove a
  * imagem anexada a CAPA do card sozinho, e o fluxo manual era tirar a capa,
@@ -20,6 +21,17 @@ import { trelloFetch } from './_shared/trello';
  * documentado da API pra remover due date por esse endpoint) — por isso
  * `due: null` no body vira due="" na chamada, em vez de omitir o campo.
  *
+ * `idList` e `closed` entraram pra sincronização do quadro da jornada (ver
+ * src/utils/jornadaSync.ts): sem mover de lista, o painel só sabia escrever
+ * campo personalizado, e o card ficava onde alguém largou meses atrás. E sem
+ * `closed`, card de parceiro que passou do dia 28 nunca saía do quadro — a
+ * lista "Chegou ao fim dos 28D" estava com zero cards enquanto 13 cards
+ * vencidos ocupavam as listas de trabalho (medido em 03/12/2026).
+ *
+ * `closed` ARQUIVA, não apaga: no Trello arquivar é reversível pela própria
+ * interface, e é por isso que a sincronização pode fazer isso sozinha — apagar
+ * card nunca entra aqui.
+ *
  * STOPGAP: protegido por checagem de origem (ver _shared/auth.ts).
  */
 
@@ -30,6 +42,8 @@ interface TrelloCardAtualizado {
     id: string;
     due: string | null;
     dueComplete: boolean;
+    idList: string;
+    closed: boolean;
 }
 
 export const handler: Handler = async (event) => {
@@ -42,7 +56,10 @@ export const handler: Handler = async (event) => {
         return { statusCode: origin.status, headers: erroHeaders, body: JSON.stringify({ ok: false, error: origin.error }) };
     }
 
-    let body: { cardId?: unknown; due?: unknown; dueComplete?: unknown; limparCapa?: unknown };
+    let body: {
+        cardId?: unknown; due?: unknown; dueComplete?: unknown; limparCapa?: unknown;
+        idList?: unknown; closed?: unknown;
+    };
     try {
         body = JSON.parse(event.body || '{}');
     } catch {
@@ -63,6 +80,8 @@ export const handler: Handler = async (event) => {
     const dueParam = typeof body.due === 'string' ? body.due : '';
     const temDueComplete = typeof body.dueComplete === 'boolean';
     const limparCapa = body.limparCapa === true;
+    const idList = typeof body.idList === 'string' ? body.idList.trim() : '';
+    const temClosed = typeof body.closed === 'boolean';
 
     if (temDue && body.due !== null && typeof body.due !== 'string') {
         return { statusCode: 400, headers: erroHeaders, body: JSON.stringify({ ok: false, error: 'due deve ser ISO 8601 ou null pra limpar' }) };
@@ -70,8 +89,8 @@ export const handler: Handler = async (event) => {
     if (typeof body.due === 'string' && Number.isNaN(new Date(body.due).getTime())) {
         return { statusCode: 400, headers: erroHeaders, body: JSON.stringify({ ok: false, error: 'due inválido' }) };
     }
-    if (!temDue && !temDueComplete && !limparCapa) {
-        return { statusCode: 400, headers: erroHeaders, body: JSON.stringify({ ok: false, error: 'nada a editar (due, dueComplete ou limparCapa)' }) };
+    if (!temDue && !temDueComplete && !limparCapa && !idList && !temClosed) {
+        return { statusCode: 400, headers: erroHeaders, body: JSON.stringify({ ok: false, error: 'nada a editar (due, dueComplete, limparCapa, idList ou closed)' }) };
     }
 
     const key = process.env.TRELLO_API_KEY;
@@ -99,7 +118,9 @@ export const handler: Handler = async (event) => {
                 ...(temDue ? { due: dueParam } : {}),
                 ...(temDueComplete ? { dueComplete: String(body.dueComplete) } : {}),
                 ...(limparCapa ? { idAttachmentCover: '' } : {}),
-                fields: 'due,dueComplete',
+                ...(idList ? { idList } : {}),
+                ...(temClosed ? { closed: String(body.closed) } : {}),
+                fields: 'due,dueComplete,idList,closed',
             },
             'PUT',
         );
@@ -111,6 +132,8 @@ export const handler: Handler = async (event) => {
                 ok: true,
                 due: atualizado.due,
                 dueComplete: atualizado.dueComplete,
+                idList: atualizado.idList,
+                closed: atualizado.closed,
             }),
         };
     } catch (err: unknown) {

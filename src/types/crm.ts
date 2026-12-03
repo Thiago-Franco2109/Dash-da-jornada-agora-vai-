@@ -11,6 +11,44 @@ export interface CrmPartnerNote {
 
 export type CrmPipelineStage = 'all' | 'aguardando' | 'ofertei' | 'negado' | 'inativo' | 'ativo';
 
+/** Uma campanha na situação em que ela está para um parceiro. */
+export interface AcaoCampanha {
+    campanha: string;
+    /** `campanha_promocao.id` — monta o link do CMS. undefined = campanha fora da lista vigente. */
+    campanhaId?: number;
+    /** Dias que a oferta pendente espera pelo parceiro. null = sem data no banco. */
+    dias: number | null;
+}
+
+/**
+ * Ações de marketing do parceiro somando TODAS as campanhas.
+ *
+ * `campaigns` responde "como está a Super Promos?". A jornada pergunta outra
+ * coisa — "esse parceiro novo tem ALGUMA ação no ar?" — e nenhuma entrada por
+ * campanha responde isso sozinha: era por isso que a tela mostrava "29 pra
+ * ativar" quando o trabalho real eram 17 parceiros.
+ *
+ * Vem do `promo_resumo` (item a item do banco), então só o CRM Jornada
+ * preenche. Cupom fica de fora de propósito: não é item promocional, tem fonte
+ * própria (`cupom_desconto`) e lever diferente.
+ */
+export interface AcoesDoParceiro {
+    /** Campanhas com item aprovado e visível pro cliente agora. */
+    noAr: AcaoCampanha[];
+    /** Oferta pronta no painel do parceiro, esperando ele aceitar. */
+    pendentes: AcaoCampanha[];
+    /** Só restou item arquivado/inativo: já esteve no ar e saiu. */
+    caiu: AcaoCampanha[];
+    /** Item começado no CMS e nunca publicado. */
+    rascunho: AcaoCampanha[];
+    /** Campanha que roda na cidade e o parceiro não tem item nenhum nela. */
+    semItem: AcaoCampanha[];
+    /** Campanhas vigentes rodando na cidade do parceiro. */
+    campanhasCidade: number;
+    /** false = não sabemos a localidade. Aí "0 campanhas" é "não sei", não "não tem". */
+    cidadeConhecida: boolean;
+}
+
 export interface CrmPartner {
     partnerId: string;
     cidade: string;
@@ -87,6 +125,12 @@ export interface CrmPartner {
      * jornada — cobrar quem já avisou que está parado é o que a pausa evita.
      */
     pausa?: { motivo: string; previsaoRetorno: string | null };
+    /**
+     * Resumo das ações de marketing somando todas as campanhas — é com ele que
+     * o CRM Jornada decide em qual grupo de trabalho o parceiro cai (ver
+     * utils/jornadaFoco.ts). undefined = a tela não montou esse dado.
+     */
+    acoes?: AcoesDoParceiro;
 }
 
 export interface CrmParseInfo {

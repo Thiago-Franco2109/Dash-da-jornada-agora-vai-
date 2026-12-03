@@ -1,29 +1,37 @@
 import { useState, useMemo } from 'react';
 import type { CrmPartner, CrmPartnerNote } from '../types/crm';
 import type { PromoStatus } from '../hooks/useStatusOverride';
-import { CAMPAIGN_TYPES, getCampaignConfig, type CampaignTypeId } from '../config/campaignTypes';
-import CampaignIcons from './CampaignIcons';
+import { campaignIdFromNome, type CampaignTypeId } from '../config/campaignTypes';
 import CityFocusChip from './CityFocusChip';
-import CrmKanbanBoard from './crm/CrmKanbanBoard';
+import CrmJornadaFoco from './crm/CrmJornadaFoco';
+import JornadaSyncPainel from './crm/JornadaSyncPainel';
 import CrmFollowUpAlerts from './crm/CrmFollowUpAlerts';
-import { computeFollowUpAlerts, filterCrmPartners, getPromoStatusForPartner } from '../utils/crmPipeline';
+import { computeFollowUpAlerts, filterCrmPartners } from '../utils/crmPipeline';
+import { contarFoco } from '../utils/jornadaFoco';
 import { crmCitiesMatch } from '../utils/crmData';
 import { useCityIds } from '../hooks/useCityIds';
 import { useCampanhaStatusCs } from '../hooks/useCampanhaStatusCs';
+import { useTrelloJornada } from '../hooks/useTrelloJornada';
 import { proximoFollowUp, type DesfechoLigacao } from '../config/desfechoLigacao';
 import { paraDatetimeLocal } from './crm/crmShared';
 
 /**
- * CRM Jornada 28D — mesmo kanban do CRM Promoções, mas só com os parceiros
- * dentro da janela crítica de 28 dias, e com o dia da jornada visível no card.
+ * CRM Jornada 28D — a lista de trabalho de quem lançou nos últimos 28 dias e
+ * ainda não tem nenhuma ação de marketing no ar.
+ *
+ * A tela fazia outra pergunta antes: "qual o status desta campanha?", com um
+ * seletor de campanha e um kanban de 4 colunas. Isso obrigava a escolher uma
+ * campanha pra ver qualquer coisa e contava o mesmo parceiro N vezes — o
+ * cabeçalho anunciava "29 pra ativar" quando o trabalho real eram 17 parceiros
+ * (medido em 03/12/2026). Trabalho POR CAMPANHA continua existindo, no CRM
+ * Promoções; aqui a pergunta é por PARCEIRO.
  *
  * Não busca nada: recebe pronto o recorte de `enrichedData` que a tela da
- * jornada já carrega. Também não guarda override otimista de status como o
- * CrmView — ali é preciso porque o useCrmData só reflete override após resync;
- * aqui `enrichedData` já depende de `campanhaOverrides`, que atualiza na hora.
+ * jornada já carrega.
  */
 
-const CAMPAIGN_STORAGE_KEY = 'crm_jornada_campanha_v1';
+/** Toda campanha do CMS mora na mesma rota; só muda o id. */
+const CMS_CAMPANHA = 'https://admin.bigou.com.br/campanha/promocao/cadastro';
 
 interface CrmJornadaViewProps {
     partners: CrmPartner[];
@@ -49,26 +57,16 @@ export default function CrmJornadaView({
     upsertNote,
     registerContact,
 }: CrmJornadaViewProps) {
-    const [campanha, setCampanha] = useState<CampaignTypeId>(
-        () => localStorage.getItem(CAMPAIGN_STORAGE_KEY) || 'super_promos',
-    );
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editNotes, setEditNotes] = useState('');
     const [editFollowUp, setEditFollowUp] = useState('');
     const { getCmsPromoUrl } = useCityIds();
     const { getEntrada, setCampanhaStatus } = useCampanhaStatusCs();
-
-    const campaignConfig = getCampaignConfig(campanha);
+    const { getCard } = useTrelloJornada();
 
     const visiveis = useMemo(
-        () => filterCrmPartners(partners, {
-            cityFilter,
-            managerFilter,
-            searchQuery,
-            campaign: campanha,
-            crmCitiesMatch,
-        }),
-        [partners, cityFilter, managerFilter, searchQuery, campanha],
+        () => filterCrmPartners(partners, { cityFilter, managerFilter, searchQuery, crmCitiesMatch }),
+        [partners, cityFilter, managerFilter, searchQuery],
     );
 
     const cidades = useMemo(
@@ -77,39 +75,22 @@ export default function CrmJornadaView({
     );
 
     const followUpAlerts = useMemo(() => computeFollowUpAlerts(visiveis, getNote), [visiveis, getNote]);
-
-    /** Quantos ainda não estão com a campanha ativa — o número que o CS quer zerar. */
-    const faltamAtivar = useMemo(
-        () => visiveis.filter(p => getPromoStatusForPartner(p, {}, campanha) !== 'ativo').length,
-        [visiveis, campanha],
-    );
-
-    const urgentes = useMemo(
-        () => visiveis.filter(p => (p.diasDesdeLancamento ?? 0) >= 22 && getPromoStatusForPartner(p, {}, campanha) !== 'ativo').length,
-        [visiveis, campanha],
-    );
-
-    const trocarCampanha = (id: CampaignTypeId) => {
-        setCampanha(id);
-        localStorage.setItem(CAMPAIGN_STORAGE_KEY, id);
-    };
+    const contagem = useMemo(() => contarFoco(visiveis), [visiveis]);
 
     /**
-     * Um clique fecha a ligação: grava o contato, o motivo, o status da campanha e
-     * quando voltar. O follow-up alimenta o banner e o sino que já existem.
+     * Um clique fecha a ligação: grava o contato, o motivo, o status da campanha
+     * e quando voltar. O status é gravado NA CAMPANHA que estava travando — a
+     * tela não tem mais campanha selecionada, ela vem da linha.
      */
-    const registrarDesfecho = (row: CrmPartner, desfecho: DesfechoLigacao, detalhe?: string) => {
+    const registrarDesfecho = (row: CrmPartner, campanha: string, desfecho: DesfechoLigacao, detalhe?: string) => {
         registerContact(row.partnerId, proximoFollowUp(desfecho));
-        void setCampanhaStatus(row.partnerId, campanha, desfecho.status, {
+        if (!campanha) return;
+        const id = campaignIdFromNome(campanha);
+        void setCampanhaStatus(row.partnerId, id, desfecho.status, {
             motivo: desfecho.motivo,
             motivoDetalhe: detalhe ?? null,
         });
-        onCampaignStatusChange?.(row.partnerId, campanha, desfecho.status);
-    };
-
-    const cmsUrlDoCard = (row: CrmPartner): string | undefined => {
-        const base = campaignConfig.cmsBaseUrl;
-        return base ? getCmsPromoUrl(base, row.cidade, row.estabId) : undefined;
+        onCampaignStatusChange?.(row.partnerId, id, desfecho.status);
     };
 
     const openEdit = (id: string) => {
@@ -125,71 +106,69 @@ export default function CrmJornadaView({
         setEditingId(null);
     };
 
+    const pct = contagem.naJornada > 0 ? Math.round((contagem.comAcao / contagem.naJornada) * 100) : 0;
+
     return (
         <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
             <div className="max-w-[1400px] mx-auto flex flex-col gap-6">
-                <div>
-                    <h1 className="text-2xl md:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
-                        CRM Jornada 28D
-                    </h1>
-                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1.5 flex-wrap">
-                        <span className="inline-flex items-center gap-1 font-semibold text-primary">
-                            <CampaignIcons icons={campaignConfig.icons} iconClassName="text-[16px]" />
-                            {campaignConfig.label}
-                        </span>
-                        <span className="text-slate-400">
-                            · Ativação de campanhas nos primeiros 28 dias
+                <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                        <h1 className="text-2xl md:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
+                            CRM Jornada 28D
+                        </h1>
+                        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                            Quem lançou nos últimos 28 dias e ainda não tem nenhuma ação de marketing no ar
                             {managerFilter ? ` · Gestor: ${managerFilter}` : ''}
-                        </span>
-                    </p>
-                    <p className="text-[11px] text-slate-400 mt-1">
-                        {visiveis.filter(p => !p.preLancamento).length} na jornada
-                        {visiveis.some(p => p.preLancamento) && ` · ${visiveis.filter(p => p.preLancamento).length} em pré-lançamento`}
-                        {faltamAtivar > 0 && ` · ${faltamAtivar} ainda sem ${campaignConfig.shortLabel.toLowerCase()}`}
-                        {urgentes > 0 && (
-                            <span className="text-red-500 font-bold"> · {urgentes} no prazo final (dia 22+)</span>
-                        )}
-                    </p>
+                        </p>
+                    </div>
+                    {/* `partners`, não `visiveis`: a sincronização precisa da
+                        janela inteira — ver montarPlanoSync. */}
+                    <JornadaSyncPainel partners={partners} />
+                </div>
+
+                {/* O número da tela. Um só, e ele é o estoque de trabalho — não a
+                    porcentagem, que sobe sozinha quando ninguém lança. */}
+                <div className="flex flex-wrap items-center gap-x-8 gap-y-3 p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+                    <div>
+                        <p className="text-3xl font-bold text-slate-900 dark:text-white tabular-nums leading-none">
+                            {contagem.semAcao}
+                        </p>
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mt-1.5">
+                            sem ação no ar
+                        </p>
+                    </div>
+                    <div className="h-10 w-px bg-slate-200 dark:bg-slate-700" />
+                    <div>
+                        <p className="text-sm font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+                            {contagem.comAcao} de {contagem.naJornada}
+                            <span className="ml-2 text-emerald-600 dark:text-emerald-400">{pct}%</span>
+                        </p>
+                        <p className="text-[11px] text-slate-400 mt-1">já com ação no ar</p>
+                    </div>
+                    {contagem.urgentes > 0 && (
+                        <>
+                            <div className="h-10 w-px bg-slate-200 dark:bg-slate-700" />
+                            <div>
+                                <p className="text-sm font-bold text-red-600 dark:text-red-400 tabular-nums">
+                                    {contagem.urgentes} no dia 22+
+                                </p>
+                                <p className="text-[11px] text-slate-400 mt-1">saem da janela esta semana</p>
+                            </div>
+                        </>
+                    )}
+                    {/* Quem está fora da conta, e por quê. Some quando é zero: o
+                        rodapé existe pra explicar ausência, não pra ocupar espaço. */}
+                    {(contagem.preLancamento > 0 || contagem.pausados > 0 || contagem.semCidade > 0) && (
+                        <p className="text-[11px] text-slate-400 basis-full">
+                            Fora da conta:
+                            {contagem.preLancamento > 0 && ` ${contagem.preLancamento} em pré-lançamento (o relógio não começou)`}
+                            {contagem.pausados > 0 && ` · ${contagem.pausados} com onboarding pausado`}
+                            {contagem.semCidade > 0 && ` · ${contagem.semCidade} sem cidade na réplica`}
+                        </p>
+                    )}
                 </div>
 
                 <CrmFollowUpAlerts alerts={followUpAlerts} onPartnerClick={openEdit} />
-
-                <div className="flex flex-col gap-3 p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
-                    <div className="flex items-center gap-2 shrink-0">
-                        <span className="material-symbols-outlined text-primary text-[22px]">tune</span>
-                        <span className="text-sm font-bold text-slate-700 dark:text-slate-200">Qual campanha você vai trabalhar?</span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        {CAMPAIGN_TYPES.map(c => {
-                            const selected = campanha === c.id;
-                            const semAtivar = partners.filter(p =>
-                                getPromoStatusForPartner(p, {}, c.id) !== 'ativo',
-                            ).length;
-                            return (
-                                <button
-                                    key={c.id}
-                                    type="button"
-                                    onClick={() => trocarCampanha(c.id)}
-                                    className={`flex items-center gap-3 rounded-xl border-2 px-4 py-3 text-left transition-all ${
-                                        selected
-                                            ? 'border-primary bg-primary/5 dark:bg-primary/10 shadow-sm'
-                                            : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
-                                    }`}
-                                >
-                                    <CampaignIcons
-                                        icons={c.icons}
-                                        iconClassName={`text-[22px] ${selected ? 'text-primary' : 'text-slate-400'}`}
-                                    />
-                                    <div className="min-w-0">
-                                        <p className={`text-sm font-bold truncate ${selected ? 'text-primary' : 'text-slate-700 dark:text-slate-200'}`}>{c.label}</p>
-                                        <p className="text-[11px] text-slate-400 truncate">{semAtivar} pra ativar</p>
-                                    </div>
-                                    {selected && <span className="material-symbols-outlined text-primary text-[18px] ml-auto shrink-0">check_circle</span>}
-                                </button>
-                            );
-                        })}
-                    </div>
-                </div>
 
                 {setCityFilter && (
                     <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
@@ -214,27 +193,19 @@ export default function CrmJornadaView({
                     </div>
                 )}
 
-                {visiveis.length === 0 ? (
-                    <div className="py-16 text-center bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700">
-                        <span className="material-symbols-outlined text-4xl text-slate-300 mb-2">inbox</span>
-                        <p className="text-sm text-slate-500">Nenhum parceiro na jornada com os filtros atuais.</p>
-                    </div>
-                ) : (
-                    <CrmKanbanBoard
-                        partners={visiveis}
-                        localStatus={{}}
-                        campaign={campanha}
-                        showGmv={false}
-                        getNote={getNote}
-                        getCmsUrl={cmsUrlDoCard}
-                        onDesfechoLigacao={registrarDesfecho}
-                        getMotivo={row => getEntrada(row.partnerId, campanha)?.motivo}
-                        onPartnerStatusChange={() => { /* status re-deriva do enrichedData */ }}
-                        onCampaignStatusChange={onCampaignStatusChange}
-                        onEditPartner={openEdit}
-                        onRegisterContact={registerContact}
-                    />
-                )}
+                <CrmJornadaFoco
+                    partners={visiveis}
+                    getNote={getNote}
+                    getMotivo={(row, campanha) => (
+                        campanha ? getEntrada(row.partnerId, campaignIdFromNome(campanha))?.motivo : null
+                    )}
+                    onDesfechoLigacao={registrarDesfecho}
+                    onEditPartner={openEdit}
+                    getCmsUrl={(row, campanhaId) => (
+                        campanhaId == null ? undefined : getCmsPromoUrl(`${CMS_CAMPANHA}/${campanhaId}`, row.cidade, row.estabId)
+                    )}
+                    getCardUrl={estabId => getCard(estabId)?.url}
+                />
             </div>
 
             {editingId && (

@@ -1,8 +1,9 @@
 import type { EnrichedPerformanceRow } from './calculations';
-import type { CrmPartner } from '../types/crm';
+import type { AcaoCampanha, AcoesDoParceiro, CrmPartner } from '../types/crm';
 import type { PromoStatus } from '../hooks/useStatusOverride';
 import { KNOWN_CAMPAIGN_TYPE_IDS, campaignIdFromNome, type CampaignTypeId } from '../config/campaignTypes';
 import { getRowCampaignStatus } from '../components/PerformanceTable';
+import { acoesVazias } from './jornadaFoco';
 
 /**
  * Converte linhas da jornada (28 dias) no formato que os componentes do CRM
@@ -49,6 +50,37 @@ function statusDaColuna(row: EnrichedPerformanceRow, campaignId: CampaignTypeId,
     return marcado === 'ativo' ? 'aguardando' : marcado;
 }
 
+/**
+ * As ações de marketing do parceiro somando TODAS as campanhas.
+ *
+ * O `promo_resumo` já traz isso item a item, mas em contadores (`noAr: 2`) e
+ * num `detalhe` que mistura os estados. Aqui vira lista por situação, porque a
+ * tela da jornada precisa dizer QUAL campanha está esperando aceite — "tem uma
+ * pendente" não diz onde clicar.
+ *
+ * Campanha marcada como "Não ofertado" no card já saiu do `detalhe` lá
+ * (naoOfertadas), então não há o que filtrar de novo aqui.
+ */
+function acoesDoParceiro(row: EnrichedPerformanceRow): AcoesDoParceiro {
+    const resumo = row.promo_resumo;
+    if (!resumo) return acoesVazias();
+
+    const acoes: AcoesDoParceiro = {
+        noAr: [], pendentes: [], caiu: [], rascunho: [], semItem: [],
+        campanhasCidade: resumo.campanhasCidade,
+        cidadeConhecida: resumo.cidadeConhecida,
+    };
+    for (const d of resumo.detalhe ?? []) {
+        const item: AcaoCampanha = { campanha: d.campanha, campanhaId: d.campanhaId, dias: d.dias ?? null };
+        if (d.status === 'aprovado') acoes.noAr.push(item);
+        else if (d.status === 'pendente') acoes.pendentes.push(item);
+        else if (d.status === 'caiu') acoes.caiu.push(item);
+        else if (d.status === 'rascunho') acoes.rascunho.push(item);
+        else acoes.semItem.push(item);
+    }
+    return acoes;
+}
+
 export function enrichedRowToCrmPartner(row: EnrichedPerformanceRow): CrmPartner {
     const id = String(row.estab_id ?? '');
 
@@ -87,6 +119,7 @@ export function enrichedRowToCrmPartner(row: EnrichedPerformanceRow): CrmPartner
         indiceGmvRaw: '—',
         gmvMesLabel: '',
         campaigns,
+        acoes: acoesDoParceiro(row),
         promoResumo: '',
         cupomResumo: '',
         promoItensAtivos: 0,

@@ -44,6 +44,14 @@ interface CampoTrello {
     options?: Array<{ id: string; value: { text: string } }>;
 }
 
+interface AcaoCampo {
+    date: string;
+    data?: {
+        card?: { id?: string };
+        customField?: { id?: string };
+    };
+}
+
 interface CardTrello {
     id: string;
     name: string;
@@ -63,23 +71,41 @@ export interface CardJornada {
     lista: string;
     /** Campos personalizados do card: nome do campo → valor já legível. */
     campos: Record<string, string>;
+    /**
+     * Quando cada campo recebeu o valor atual (ISO), por nome de campo.
+     *
+     * O campo personalizado guarda só o valor, sem data — e sem data não dá pra
+     * dizer "cobrando há 5 dias", que é o que o fluxo de captação pede quando o
+     * parceiro não dá retorno. A data vem do HISTÓRICO do quadro
+     * (`updateCustomFieldItem`), numa requisição só pro quadro inteiro.
+     */
+    camposEm: Record<string, string>;
 }
 
-/** Campos personalizados do card como dicionário nome → texto. */
-function lerCampos(card: CardTrello, campos: Map<string, CampoTrello>): Record<string, string> {
+/** Campos personalizados do card como dicionário nome → texto (+ quando mudou). */
+function lerCampos(
+    card: CardTrello,
+    campos: Map<string, CampoTrello>,
+    marcadoEm: Map<string, string>,
+): { campos: Record<string, string>; camposEm: Record<string, string> } {
     const out: Record<string, string> = {};
+    const quando: Record<string, string> = {};
     for (const item of card.customFieldItems ?? []) {
         const campo = campos.get(item.idCustomField);
         if (!campo) continue;
+        let valor: string | null = null;
         if (item.idValue) {
-            const opcao = campo.options?.find(o => o.id === item.idValue);
-            if (opcao) out[campo.name] = opcao.value.text;
-            continue;
+            valor = campo.options?.find(o => o.id === item.idValue)?.value.text ?? null;
+        } else {
+            const bruto = item.value?.number ?? item.value?.text ?? item.value?.date ?? item.value?.checked;
+            valor = bruto != null && bruto !== '' ? String(bruto) : null;
         }
-        const bruto = item.value?.number ?? item.value?.text ?? item.value?.date ?? item.value?.checked;
-        if (bruto != null && bruto !== '') out[campo.name] = String(bruto);
+        if (valor == null) continue;
+        out[campo.name] = valor;
+        const em = marcadoEm.get(`${card.id}|${campo.id}`);
+        if (em) quando[campo.name] = em;
     }
-    return out;
+    return { campos: out, camposEm: quando };
 }
 
 export const handler: Handler = async (event) => {
@@ -104,14 +130,31 @@ export const handler: Handler = async (event) => {
 
     const started = Date.now();
     try {
-        const [campos, listas, cards] = await Promise.all([
+        const [campos, listas, cards, acoes] = await Promise.all([
             trelloFetch<CampoTrello[]>(`/boards/${boardId}/customFields`, key, token),
             trelloFetch<Array<{ id: string; name: string }>>(`/boards/${boardId}/lists`, key, token, { fields: 'name' }),
             trelloFetch<CardTrello[]>(`/boards/${boardId}/cards`, key, token, {
                 fields: 'name,idList,shortUrl',
                 customFieldItems: 'true',
             }),
+            // Histórico de mudança de campo — é daqui que sai "desde quando".
+            // Uma chamada pro quadro todo; `limit` é o teto da API (1000).
+            trelloFetch<AcaoCampo[]>(`/boards/${boardId}/actions`, key, token, {
+                filter: 'updateCustomFieldItem',
+                limit: '1000',
+            }).catch(() => [] as AcaoCampo[]),
         ]);
+
+        // Ações vêm da mais nova pra mais velha: o primeiro que aparece para
+        // cada (card, campo) é a última mudança — que é a data que vale.
+        const marcadoEm = new Map<string, string>();
+        for (const a of acoes) {
+            const cardId = a.data?.card?.id;
+            const campoId = a.data?.customField?.id;
+            if (!cardId || !campoId) continue;
+            const chave = `${cardId}|${campoId}`;
+            if (!marcadoEm.has(chave)) marcadoEm.set(chave, a.date);
+        }
 
         const porId = new Map(campos.map(c => [c.id, c]));
         const nomeDaLista = new Map(listas.map(l => [l.id, l.name]));
@@ -130,17 +173,21 @@ export const handler: Handler = async (event) => {
         // 20640 tinha 3 cards idênticos). Fica no diagnóstico em vez de sumir
         // calado: o painel mostra um card só, e saber qual é o id repetido é o
         // que permite limpar o quadro.
-        const vistos = new Map<string, number>();
+        const vistos = new Map<string, Array<{ cardId: string; lista: string; url: string }>>();
         for (const card of cards) {
             const titulo = card.name.match(/^\s*(\d{3,6})\s*[-–]\s*(.+)$/);
             if (!titulo) { semId++; continue; }   // "Modelo" e afins
-            vistos.set(titulo[1], (vistos.get(titulo[1]) ?? 0) + 1);
+            const jaVistos = vistos.get(titulo[1]) ?? [];
+            jaVistos.push({ cardId: card.id, lista: nomeDaLista.get(card.idList) ?? '', url: card.shortUrl });
+            vistos.set(titulo[1], jaVistos);
+            const lidos = lerCampos(card, porId, marcadoEm);
             porEstab[titulo[1]] = {
                 cardId: card.id,
                 nome: titulo[2].trim(),
                 url: card.shortUrl,
                 lista: nomeDaLista.get(card.idList) ?? '',
-                campos: lerCampos(card, porId),
+                campos: lidos.campos,
+                camposEm: lidos.camposEm,
             };
         }
 
@@ -161,13 +208,22 @@ export const handler: Handler = async (event) => {
                 boardId,
                 /** Onde o card nasce quando o painel cria um. */
                 listaEntrada: listaEntrada ? { id: listaEntrada.id, nome: listaEntrada.name } : null,
+                /** TODAS as listas do quadro, na ordem. A sincronização precisa
+                 *  delas pra saber onde cada card deveria estar e quais faltam
+                 *  criar (ver src/utils/jornadaSync.ts). */
+                listas: listas.map(l => ({ id: l.id, nome: l.name })),
                 /** Card template do quadro — traz checklist e campos pro card novo. */
                 modeloId: modelo?.id ?? null,
+                /** Parceiro com mais de um card. Fica no relatório da
+                 *  sincronização, não na execução: escolher qual dos três cards
+                 *  idênticos sobrevive é decisão de gente, não de código. */
+                duplicados: Object.fromEntries([...vistos].filter(([, cs]) => cs.length > 1)),
                 diagnostico: {
                     cards: cards.length,
                     comEstabId: Object.keys(porEstab).length,
                     semEstabId: semId,
-                    duplicados: Object.fromEntries([...vistos].filter(([, n]) => n > 1)),
+                    duplicados: Object.fromEntries([...vistos].filter(([, cs]) => cs.length > 1)),
+                    acoesDeCampo: acoes.length,
                 },
                 elapsedMs: Date.now() - started,
             }),

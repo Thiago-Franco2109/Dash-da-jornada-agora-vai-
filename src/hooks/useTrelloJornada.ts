@@ -14,6 +14,8 @@ import { useEffect, useCallback, useSyncExternalStore } from 'react';
 const FN_URL = '/.netlify/functions/trello-jornada';
 const FN_GRAVAR = '/.netlify/functions/trello-campo-gravar';
 const FN_CRIAR = '/.netlify/functions/trello-card-criar';
+const FN_EDITAR = '/.netlify/functions/trello-card-editar';
+const FN_LISTA_CRIAR = '/.netlify/functions/trello-lista-criar';
 
 export interface CardJornada {
     cardId: string;
@@ -22,6 +24,9 @@ export interface CardJornada {
     lista: string;
     /** Campos personalizados do card: nome do campo → valor legível. */
     campos: Record<string, string>;
+    /** Quando cada campo recebeu o valor atual (ISO), por nome de campo. Vem
+     *  do histórico do quadro — é o que permite dizer "cobrando há 5 dias". */
+    camposEm: Record<string, string>;
 }
 
 export interface CampoDoQuadro {
@@ -31,17 +36,28 @@ export interface CampoDoQuadro {
     opcoes: { id: string; texto: string }[];
 }
 
+export interface ListaDoQuadro { id: string; nome: string }
+
 export interface TrelloJornadaData {
     /** porEstab[estabId] = card. Casado por ID, nunca por nome. */
     porEstab: Record<string, CardJornada>;
     camposDoQuadro: CampoDoQuadro[];
     /** Lista onde o card nasce quando o painel cria um. */
-    listaEntrada: { id: string; nome: string } | null;
+    listaEntrada: ListaDoQuadro | null;
+    /** TODAS as listas do quadro — a sincronização precisa delas. */
+    listas: ListaDoQuadro[];
     /** Card template do quadro — traz checklist e campos pro card novo. */
     modeloId: string | null;
+    /** boardId em uso, pra criar lista nova no quadro certo. */
+    boardId: string | null;
+    /** Parceiro com mais de um card aberto. Relatório, não execução. */
+    duplicados: Record<string, { cardId: string; lista: string; url: string }[]>;
 }
 
-const VAZIO: TrelloJornadaData = { porEstab: {}, camposDoQuadro: [], listaEntrada: null, modeloId: null };
+const VAZIO: TrelloJornadaData = {
+    porEstab: {}, camposDoQuadro: [], listaEntrada: null, listas: [],
+    modeloId: null, boardId: null, duplicados: {},
+};
 
 /** Store de módulo com assinantes — o mesmo dado serve tabela, CRM e tela do
  *  parceiro, e é um fetch só pro quadro inteiro (33 cards). */
@@ -70,7 +86,10 @@ async function buscar(): Promise<TrelloJornadaData> {
         porEstab: json.porEstab ?? {},
         camposDoQuadro: json.camposDoQuadro ?? [],
         listaEntrada: json.listaEntrada ?? null,
+        listas: json.listas ?? [],
         modeloId: json.modeloId ?? null,
+        boardId: json.boardId ?? null,
+        duplicados: json.duplicados ?? {},
     };
 }
 
@@ -139,12 +158,15 @@ export function useTrelloJornada() {
         const anterior = card.campos[nomeCampo];
         const aplicar = (valor: string | undefined) => {
             const campos = { ...card.campos };
-            if (valor == null) delete campos[nomeCampo];
-            else campos[nomeCampo] = valor;
+            const camposEm = { ...card.camposEm };
+            if (valor == null) { delete campos[nomeCampo]; delete camposEm[nomeCampo]; }
+            // Marcou agora: o relógio da cobrança começa agora, não na data
+            // antiga — senão "cobrando há 12 dias" sobrevive ao próprio toque.
+            else { campos[nomeCampo] = valor; camposEm[nomeCampo] = new Date().toISOString(); }
             publicar({
                 data: {
                     ..._estado.data,
-                    porEstab: { ..._estado.data.porEstab, [String(estabId)]: { ...card, campos } },
+                    porEstab: { ..._estado.data.porEstab, [String(estabId)]: { ...card, campos, camposEm } },
                 },
                 erro: null,
             });
@@ -175,9 +197,15 @@ export function useTrelloJornada() {
      * casamento por ID espera. Sem card não há onde gravar campo nenhum — e o
      * painel não pode oferecer uma marcação que vai falhar.
      */
-    const criarCard = useCallback(async (estabId: string, nomeParceiro: string): Promise<boolean> => {
+    const criarCard = useCallback(async (
+        estabId: string,
+        nomeParceiro: string,
+        /** Onde nascer. Sem isso, a lista de entrada do quadro. */
+        listaId?: string,
+    ): Promise<boolean> => {
         const { listaEntrada, modeloId } = _estado.data;
-        if (!listaEntrada) {
+        const destino = listaId || listaEntrada?.id;
+        if (!destino) {
             publicar({ erro: 'Não achei a lista de entrada do quadro pra criar o card.' });
             return false;
         }
@@ -187,7 +215,7 @@ export function useTrelloJornada() {
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include' as RequestCredentials,
                 body: JSON.stringify({
-                    listaId: listaEntrada.id,
+                    listaId: destino,
                     // O título É a chave: `trello-jornada` casa card e parceiro
                     // por este "{id} - {nome}".
                     nome: `${estabId} - ${nomeParceiro}`,
@@ -197,9 +225,12 @@ export function useTrelloJornada() {
             const json = await res.json().catch(() => ({}));
             if (!res.ok || json?.ok === false) throw new Error(json?.error || `Erro ${res.status}`);
             // Recarrega o quadro: é o que traz o card novo (e o id dele) pro
-            // resto da tela, incluindo o botão "Abrir card".
-            _estado = { ..._estado, carregado: false };
-            carregar();
+            // resto da tela, incluindo o botão "Abrir card". Em lote, quem
+            // chama recarrega uma vez só no fim (ver recarregar()).
+            if (!listaId) {
+                _estado = { ..._estado, carregado: false };
+                carregar();
+            }
             return true;
         } catch (err) {
             console.error('[useTrelloJornada] falha ao criar card:', err);
@@ -208,12 +239,89 @@ export function useTrelloJornada() {
         }
     }, []);
 
+    /**
+     * Escreve um campo do card via PUT /1/cards/{id}. Base de mover e arquivar.
+     *
+     * Sem estado otimista de propósito: as duas operações só acontecem em lote
+     * pela sincronização, que recarrega o quadro inteiro no fim. Pintar card a
+     * card no meio de 80 escritas daria 80 re-renders e nenhuma informação a
+     * mais.
+     */
+    const editarCard = useCallback(async (cardId: string, patch: { idList?: string; closed?: boolean }): Promise<boolean> => {
+        try {
+            const res = await fetch(FN_EDITAR, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include' as RequestCredentials,
+                body: JSON.stringify({ cardId, ...patch }),
+            });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok || json?.ok === false) throw new Error(json?.error || `Erro ${res.status}`);
+            return true;
+        } catch (err) {
+            console.error('[useTrelloJornada] falha ao editar card:', err);
+            publicar({ erro: err instanceof Error ? err.message : 'falha ao editar o card' });
+            return false;
+        }
+    }, []);
+
+    /** Move o card pra outra lista do quadro. */
+    const moverCard = useCallback(
+        (cardId: string, listaId: string) => editarCard(cardId, { idList: listaId }),
+        [editarCard],
+    );
+
+    /** Arquiva o card. Arquivar é reversível pela interface do Trello; apagar
+     *  não existe aqui de propósito. */
+    const arquivarCard = useCallback(
+        (cardId: string) => editarCard(cardId, { closed: true }),
+        [editarCard],
+    );
+
+    /** Cria uma lista no quadro. Só cria: arquivar ou renomear lista do time
+     *  fica com gente (ver netlify/functions/trello-lista-criar.ts). */
+    const criarLista = useCallback(async (nome: string, pos?: number): Promise<string | null> => {
+        const boardId = _estado.data.boardId;
+        if (!boardId) {
+            publicar({ erro: 'Não sei em qual quadro criar a lista — recarregue a página.' });
+            return null;
+        }
+        try {
+            const res = await fetch(FN_LISTA_CRIAR, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include' as RequestCredentials,
+                body: JSON.stringify({ boardId, nome, ...(pos != null ? { pos } : {}) }),
+            });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok || json?.ok === false) throw new Error(json?.error || `Erro ${res.status}`);
+            return json?.lista?.id ?? null;
+        } catch (err) {
+            console.error('[useTrelloJornada] falha ao criar lista:', err);
+            publicar({ erro: err instanceof Error ? err.message : 'falha ao criar a lista' });
+            return null;
+        }
+    }, []);
+
+    /** Relê o quadro inteiro. É o fecho da sincronização em lote. */
+    const recarregar = useCallback(() => {
+        _estado = { ..._estado, carregado: false };
+        carregar();
+    }, []);
+
     return {
         cards: estado.data.porEstab,
         camposDoQuadro: estado.data.camposDoQuadro,
+        listas: estado.data.listas,
+        duplicados: estado.data.duplicados,
+        boardId: estado.data.boardId,
         getCard,
         marcarCampo,
         criarCard,
+        moverCard,
+        arquivarCard,
+        criarLista,
+        recarregar,
         carregado: estado.carregado,
         erro: estado.erro,
         refetch: carregar,

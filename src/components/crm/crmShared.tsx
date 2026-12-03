@@ -5,6 +5,7 @@ import type { PromoStatus } from '../../hooks/useStatusOverride';
 import type { CampaignTypeId } from '../../config/campaignTypes';
 import { formatBRL } from '../../utils/crmData';
 import type { CrmPartner } from '../../types/crm';
+import { DESFECHOS_LIGACAO, type DesfechoLigacao } from '../../config/desfechoLigacao';
 
 export const STATUS_OPTIONS: { value: PromoStatus; icon: string; label: string; color: string; badge: string }[] = [
     { value: 'aguardando', icon: '🔴', label: 'Não ofertado', color: 'text-red-500', badge: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400' },
@@ -12,7 +13,10 @@ export const STATUS_OPTIONS: { value: PromoStatus; icon: string; label: string; 
     { value: 'negado', icon: '⛔', label: 'Negado', color: 'text-slate-500', badge: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400' },
     { value: 'confirmado', icon: '☑️', label: 'Confirmado', color: 'text-sky-600', badge: 'bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-400' },
     { value: 'ativo', icon: '✅', label: 'Promo ativa', color: 'text-emerald-600', badge: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400' },
-    { value: 'inativo', icon: '➖', label: 'Inativo', color: 'text-slate-400', badge: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-500' },
+    // "Saiu do ar", não "Inativo": é o item APROVADO que o parceiro (ou o
+    // suporte) desligou pelo painel. A oferta está montada, só não aparece pro
+    // cliente — pede ação, por isso âmbar e não cinza de "tanto faz".
+    { value: 'inativo', icon: '⚠️', label: 'Saiu do ar', color: 'text-amber-600', badge: 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400' },
 ];
 
 export function getStatusMeta(status?: PromoStatus) {
@@ -138,6 +142,94 @@ export function StatusDropdown({
                             {opt.label}
                         </button>
                     ))}
+                </div>
+            )}
+        </div>
+    );
+}
+
+/**
+ * Botão de ligação: abre os desfechos possíveis e grava tudo num clique —
+ * contato, status, motivo e quando voltar. Antes eram três ações separadas
+ * (ligar, registrar, arrastar) e por isso ninguém marcava nada.
+ */
+export function BotaoLigacao({ onDesfecho }: { onDesfecho: (d: DesfechoLigacao, detalhe?: string) => void }) {
+    const [aberto, setAberto] = useState(false);
+    const [detalhe, setDetalhe] = useState('');
+    const [pedindoDetalhe, setPedindoDetalhe] = useState<DesfechoLigacao | null>(null);
+    const ref = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!aberto) return;
+        const fechar = (e: MouseEvent) => {
+            if (ref.current && !ref.current.contains(e.target as Node)) {
+                setAberto(false);
+                setPedindoDetalhe(null);
+            }
+        };
+        document.addEventListener('mousedown', fechar);
+        return () => document.removeEventListener('mousedown', fechar);
+    }, [aberto]);
+
+    const escolher = (d: DesfechoLigacao) => {
+        if (d.pedeDetalhe) { setPedindoDetalhe(d); return; }
+        onDesfecho(d);
+        setAberto(false);
+    };
+
+    return (
+        <div ref={ref} className="relative">
+            <button
+                type="button"
+                onClick={() => setAberto(v => !v)}
+                className="p-1 rounded text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/20"
+                title="Registrar ligação"
+            >
+                <span className="material-symbols-outlined text-[16px]">call</span>
+            </button>
+            {aberto && (
+                <div className="absolute z-50 right-0 mt-1 w-64 rounded-xl bg-white dark:bg-slate-800 shadow-xl ring-1 ring-black/10 dark:ring-white/10 overflow-hidden">
+                    <p className="px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-700">
+                        Como foi a ligação?
+                    </p>
+                    {pedindoDetalhe ? (
+                        <div className="p-3 space-y-2">
+                            <input
+                                autoFocus
+                                value={detalhe}
+                                onChange={e => setDetalhe(e.target.value)}
+                                placeholder="Qual foi o motivo?"
+                                className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs text-slate-700 dark:text-slate-200"
+                            />
+                            <div className="flex justify-end gap-2">
+                                <button type="button" onClick={() => setPedindoDetalhe(null)} className="text-xs px-2 py-1 text-slate-500">Voltar</button>
+                                <button
+                                    type="button"
+                                    onClick={() => { onDesfecho(pedindoDetalhe, detalhe.trim() || undefined); setAberto(false); setPedindoDetalhe(null); setDetalhe(''); }}
+                                    className="text-xs font-bold px-3 py-1 rounded-lg bg-primary text-white"
+                                >
+                                    Salvar
+                                </button>
+                            </div>
+                        </div>
+                    ) : (
+                        DESFECHOS_LIGACAO.map(d => (
+                            <button
+                                key={d.motivo}
+                                type="button"
+                                onClick={() => escolher(d)}
+                                className="w-full flex items-start gap-2 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-left"
+                            >
+                                <span className="material-symbols-outlined text-[15px] text-slate-400 mt-0.5">{d.icon}</span>
+                                <span className="min-w-0">
+                                    {d.label}
+                                    <span className="block text-[10px] text-slate-400">
+                                        {d.voltarEmDias == null ? 'sai da fila' : `voltar em ${d.voltarEmDias}d`}
+                                    </span>
+                                </span>
+                            </button>
+                        ))
+                    )}
                 </div>
             )}
         </div>

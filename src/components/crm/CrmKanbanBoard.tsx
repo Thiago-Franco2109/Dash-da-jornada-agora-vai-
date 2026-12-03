@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { CrmPartner } from '../../types/crm';
 import type { PromoStatus } from '../../hooks/useStatusOverride';
 import type { CrmPartnerNote } from '../../types/crm';
 import type { CampaignTypeId } from '../../config/campaignTypes';
 import { KANBAN_STAGES, getPromoStatusForPartner, sumIndiceGmv, formatGmvTotal } from '../../utils/crmPipeline';
-import { PartnerAvatar, StatusDropdown, formatCrmDate, formatGmv, getStatusMeta } from './crmShared';
-import { DESFECHOS_LIGACAO, getDesfecho, type DesfechoLigacao, type MotivoLigacao } from '../../config/desfechoLigacao';
+import { BotaoLigacao, PartnerAvatar, StatusDropdown, formatCrmDate, formatGmv, getStatusMeta } from './crmShared';
+import { getDesfecho, type DesfechoLigacao, type MotivoLigacao } from '../../config/desfechoLigacao';
 import { urgenciaOnboarding } from '../../utils/preLancamento';
 import { formatarDataBR, motivoPausaChip, motivoPausaLabel } from '../../config/pausaOnboarding';
 import { differenceInCalendarDays, isPast, isToday, parseISO } from 'date-fns';
@@ -165,94 +165,6 @@ function followUpBadge(iso: string | null | undefined) {
     } catch {
         return null;
     }
-}
-
-/**
- * Botão de ligação: abre os desfechos possíveis e grava tudo num clique —
- * contato, status, motivo e quando voltar. Antes eram três ações separadas
- * (ligar, registrar, arrastar) e por isso ninguém marcava nada.
- */
-function BotaoLigacao({ onDesfecho }: { onDesfecho: (d: DesfechoLigacao, detalhe?: string) => void }) {
-    const [aberto, setAberto] = useState(false);
-    const [detalhe, setDetalhe] = useState('');
-    const [pedindoDetalhe, setPedindoDetalhe] = useState<DesfechoLigacao | null>(null);
-    const ref = useRef<HTMLDivElement>(null);
-
-    useEffect(() => {
-        if (!aberto) return;
-        const fechar = (e: MouseEvent) => {
-            if (ref.current && !ref.current.contains(e.target as Node)) {
-                setAberto(false);
-                setPedindoDetalhe(null);
-            }
-        };
-        document.addEventListener('mousedown', fechar);
-        return () => document.removeEventListener('mousedown', fechar);
-    }, [aberto]);
-
-    const escolher = (d: DesfechoLigacao) => {
-        if (d.pedeDetalhe) { setPedindoDetalhe(d); return; }
-        onDesfecho(d);
-        setAberto(false);
-    };
-
-    return (
-        <div ref={ref} className="relative">
-            <button
-                type="button"
-                onClick={() => setAberto(v => !v)}
-                className="p-1 rounded text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/20"
-                title="Registrar ligação"
-            >
-                <span className="material-symbols-outlined text-[16px]">call</span>
-            </button>
-            {aberto && (
-                <div className="absolute z-50 right-0 mt-1 w-64 rounded-xl bg-white dark:bg-slate-800 shadow-xl ring-1 ring-black/10 dark:ring-white/10 overflow-hidden">
-                    <p className="px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-700">
-                        Como foi a ligação?
-                    </p>
-                    {pedindoDetalhe ? (
-                        <div className="p-3 space-y-2">
-                            <input
-                                autoFocus
-                                value={detalhe}
-                                onChange={e => setDetalhe(e.target.value)}
-                                placeholder="Qual foi o motivo?"
-                                className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-xs text-slate-700 dark:text-slate-200"
-                            />
-                            <div className="flex justify-end gap-2">
-                                <button type="button" onClick={() => setPedindoDetalhe(null)} className="text-xs px-2 py-1 text-slate-500">Voltar</button>
-                                <button
-                                    type="button"
-                                    onClick={() => { onDesfecho(pedindoDetalhe, detalhe.trim() || undefined); setAberto(false); setPedindoDetalhe(null); setDetalhe(''); }}
-                                    className="text-xs font-bold px-3 py-1 rounded-lg bg-primary text-white"
-                                >
-                                    Salvar
-                                </button>
-                            </div>
-                        </div>
-                    ) : (
-                        DESFECHOS_LIGACAO.map(d => (
-                            <button
-                                key={d.motivo}
-                                type="button"
-                                onClick={() => escolher(d)}
-                                className="w-full flex items-start gap-2 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-left"
-                            >
-                                <span className="material-symbols-outlined text-[15px] text-slate-400 mt-0.5">{d.icon}</span>
-                                <span className="min-w-0">
-                                    {d.label}
-                                    <span className="block text-[10px] text-slate-400">
-                                        {d.voltarEmDias == null ? 'sai da fila' : `voltar em ${d.voltarEmDias}d`}
-                                    </span>
-                                </span>
-                            </button>
-                        ))
-                    )}
-                </div>
-            )}
-        </div>
-    );
 }
 
 export default function CrmKanbanBoard({
