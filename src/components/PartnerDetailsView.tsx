@@ -246,6 +246,14 @@ export default function PartnerDetailsView({
     const hasLiveAPI = !!dailyAccessData && dailyAccessData.acessosUnicos > 0;
 
     /**
+     * Pedidos da MESMA janela dos acessos. `partner.total_pedidos` é acumulado
+     * do onboarding inteiro: dividido pelos acessos de 30 dias dava conversão de
+     * 2688% e barra estourando o card. Sem o raio-x não há pedido com janela
+     * comparável, e aí a etapa de compra sai do funil em vez de mentir.
+     */
+    const pedidosJanela = raioX?.ok ? raioX.pedidos.loja : null;
+
+    /**
      * Acessos da cidade do parceiro: quantas pessoas de lá abriram ALGUMA loja
      * na janela. É o mesmo tipo de unidade da etapa seguinte (usuário que abriu
      * loja), então a queda entre as duas mede uma coisa só — a fatia da cidade
@@ -293,13 +301,15 @@ export default function PartnerDetailsView({
                 pctOfFirst: acessosCidade > 0 ? pct(acessos) : 100,
             });
 
-            etapas.push({
-                label: 'Compras',
-                description: 'pedidos confirmados (onboarding)',
-                icon: 'shopping_cart',
-                value: orders,
-                pctOfFirst: pct(orders),
-            });
+            if (pedidosJanela !== null) {
+                etapas.push({
+                    label: 'Compras',
+                    description: `pedidos nos últimos ${raioX!.janela.dias} dias`,
+                    icon: 'shopping_cart',
+                    value: pedidosJanela,
+                    pctOfFirst: pct(pedidosJanela),
+                });
+            }
 
             return etapas;
         }
@@ -854,9 +864,9 @@ export default function PartnerDetailsView({
                                                 <span className="inline-flex items-center rounded-md bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-400 uppercase tracking-tight">Ativo</span>
                                             )}
                                         </p>
-                                        {hasLiveAPI && dailyAccessData ? (
+                                        {hasLiveAPI && dailyAccessData && pedidosJanela !== null ? (
                                             <p className="mt-1 text-2xl font-bold text-slate-900 dark:text-white">
-                                                {((partner.total_pedidos / dailyAccessData.acessosUnicos) * 100).toFixed(2)}%
+                                                {((pedidosJanela ?? 0) / dailyAccessData.acessosUnicos * 100).toFixed(2)}%
                                             </p>
                                         ) : (
                                             <p className="mt-1 text-lg font-semibold text-slate-400 dark:text-slate-500">Aguardando dados</p>

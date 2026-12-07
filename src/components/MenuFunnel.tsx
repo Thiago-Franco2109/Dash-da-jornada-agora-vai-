@@ -146,7 +146,7 @@ export default function MenuFunnel({ steps, sourceLinks = [] }: MenuFunnelProps)
                 <div className="flex items-start gap-2 p-3 bg-blue-50 dark:bg-blue-900/10 rounded-lg border border-blue-200 dark:border-blue-800/30 text-sm">
                     <span className="material-symbols-outlined text-blue-500 text-[20px] mt-0.5">info</span>
                     <span className="text-blue-800 dark:text-blue-300">
-                        <strong>Apenas dados medidos:</strong> os acessos vêm do Google Analytics (evento de abrir a loja, por id do estabelecimento); compras são os pedidos confirmados do onboarding. Não há etapas intermediárias nem estimativas.
+                        <strong>Apenas dados medidos:</strong> os acessos vêm do Google Analytics (evento de abrir a loja, por id do estabelecimento); compras são os pedidos do banco na mesma janela. Não há etapas intermediárias nem estimativas.
                     </span>
                 </div>
             </div>
@@ -162,7 +162,8 @@ export default function MenuFunnel({ steps, sourceLinks = [] }: MenuFunnelProps)
                 >
                     {steps.map((step, i) => {
                         // Altura da barra baseada no % real (com um mínimo para visibilidade)
-                        const barH = i === 0 ? 100 : Math.max(10, step.pctOfFirst);
+                        // Trava em 100: uma etapa maior que a primeira estouraria a barra por cima do card.
+                        const barH = i === 0 ? 100 : Math.min(100, Math.max(10, step.pctOfFirst));
                         const barraCurta = barH < 25;
                         
                         return (
